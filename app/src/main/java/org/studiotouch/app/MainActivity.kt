@@ -3,6 +3,7 @@ package org.studiotouch.app
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -48,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.rmsl.juce.Java
+import java.io.File
 
 private val Bg = Color(0xff101216)
 private val Panel = Color(0xff191d23)
@@ -120,13 +122,61 @@ private fun AuroraApp() {
         }
     }
 
+    val audioPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null && ready) {
+            try {
+                val displayName = context.contentResolver.query(
+                    uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                } ?: "audio.wav"
+
+                val safeName = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    .ifBlank { "audio.wav" }
+                val importFolder = File(context.filesDir, "ImportedAudio").apply { mkdirs() }
+                val destination = File(importFolder, "${System.currentTimeMillis()}_$safeName")
+                val input = context.contentResolver.openInputStream(uri)
+                    ?: throw IllegalStateException("Could not open the selected audio file.")
+                input.use { source ->
+                    destination.outputStream().use { target -> source.copyTo(target) }
+                }
+
+                var targetTrack = if (tracks.getOrNull(selectedTrack)?.midi == false) selectedTrack else -1
+                if (targetTrack < 0) {
+                    val name = "Audio ${tracks.count { !it.midi } + 1}"
+                    targetTrack = NativeBridge.addAudioTrack(name)
+                    if (targetTrack >= 0) {
+                        tracks.add(TrackUi(name, TrackColours[targetTrack % TrackColours.size], mutableStateListOf<Int>(), false))
+                    }
+                }
+
+                if (targetTrack >= 0 && NativeBridge.importAudioFile(destination.absolutePath, targetTrack)) {
+                    if (0 !in tracks[targetTrack].patterns) tracks[targetTrack].patterns.add(0)
+                    selectedTrack = targetTrack
+                    tab = EditorTab.ARRANGE
+                    engineError = ""
+                } else {
+                    engineError = "Tracktion could not import that audio file."
+                }
+            } catch (error: Throwable) {
+                engineError = error.message ?: "Audio import failed."
+            }
+        }
+    }
+
     val recordPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted && ready) {
-            NativeBridge.record()
+        if (granted && ready && tracks.getOrNull(selectedTrack)?.midi == false) {
+            NativeBridge.record(selectedTrack)
             recording = !recording
         }
+    }
+
+    fun importAudio() {
+        audioPicker.launch(arrayOf("audio/*"))
     }
 
     fun choosePattern(trackIndex: Int, patternIndex: Int) {
@@ -176,11 +226,15 @@ private fun AuroraApp() {
             },
             onRecord = {
                 if (!ready) return@TransportBar
+                if (tracks.getOrNull(selectedTrack)?.midi != false) {
+                    engineError = "Select an audio track before recording."
+                    return@TransportBar
+                }
                 val granted = ContextCompat.checkSelfPermission(
                     context, Manifest.permission.RECORD_AUDIO
                 ) == PackageManager.PERMISSION_GRANTED
                 if (granted) {
-                    NativeBridge.record()
+                    NativeBridge.record(selectedTrack)
                     recording = !recording
                 } else {
                     recordPermission.launch(Manifest.permission.RECORD_AUDIO)
@@ -200,7 +254,7 @@ private fun AuroraApp() {
         }
 
         if (browserOpen) {
-            BrowserPanel(onClose = { browserOpen = false })
+            BrowserPanel(onClose = { browserOpen = false }, onImportAudio = ::importAudio)
         } else {
             when (tab) {
                 EditorTab.ARRANGE -> ArrangementEditor(
@@ -218,16 +272,26 @@ private fun AuroraApp() {
                         }
                     },
                     onAddTrack = {
-                        if (ready) {
-                            val name = "MIDI ${tracks.size + 1}"
-                            val index = NativeBridge.addTrack(name)
-                            if (index >= 0) {
-                                tracks.add(TrackUi(name, TrackColours[index % TrackColours.size]))
-                                selectedTrack = index
-                            }
+                    if (ready) {
+                        val name = "MIDI ${tracks.count { it.midi } + 1}"
+                        val index = NativeBridge.addTrack(name)
+                        if (index >= 0) {
+                            tracks.add(TrackUi(name, TrackColours[index % TrackColours.size]))
+                            selectedTrack = index
                         }
                     }
-                )
+                },
+                onAddAudioTrack = {
+                    if (ready) {
+                        val name = "Audio ${tracks.count { !it.midi } + 1}"
+                        val index = NativeBridge.addAudioTrack(name)
+                        if (index >= 0) {
+                            tracks.add(TrackUi(name, TrackColours[index % TrackColours.size], mutableStateListOf<Int>(), false))
+                            selectedTrack = index
+                        }
+                    }
+                }
+            )
                 EditorTab.PIANO -> PianoRollEditor(
                     trackName = tracks.getOrNull(selectedTrack)?.name ?: "MIDI",
                     notes = notes,
@@ -252,7 +316,7 @@ private fun AuroraApp() {
                     selectedTrack = selectedTrack,
                     onSelectTrack = { selectedTrack = it }
                 )
-                EditorTab.BROWSER -> BrowserPanel(onClose = { tab = EditorTab.ARRANGE })
+                EditorTab.BROWSER -> BrowserPanel(onClose = { tab = EditorTab.ARRANGE }, onImportAudio = ::importAudio)
             }
         }
 
@@ -340,7 +404,8 @@ private fun ArrangementEditor(
     onSelectTrack: (Int) -> Unit,
     onOpenPattern: (Int, Int) -> Unit,
     onAddPattern: (Int, Int) -> Unit,
-    onAddTrack: () -> Unit
+    onAddTrack: () -> Unit,
+    onAddAudioTrack: () -> Unit
 ) {
     Column(Modifier.fillMaxWidth().padding(top = 9.dp)) {
         Row(
@@ -349,7 +414,9 @@ private fun ArrangementEditor(
         ) {
             Text("ARRANGEMENT", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.weight(1f))
-            SmallAction("+ MIDI TRACK", onAddTrack)
+            SmallAction("+ MIDI", onAddTrack)
+            Spacer(Modifier.width(6.dp))
+            SmallAction("+ AUDIO", onAddAudioTrack)
         }
         Row(Modifier.fillMaxWidth().padding(top = 5.dp)) {
             Box(Modifier.width(106.dp).height(30.dp).background(Panel))
@@ -383,7 +450,7 @@ private fun ArrangementEditor(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text("4 OSC", color = Muted, fontSize = 9.sp)
+                        Text(if (track.midi) "4 OSC" else "AUDIO IN", color = Muted, fontSize = 9.sp)
                     }
                     Row(
                         Modifier.weight(1f).fillMaxSize()
@@ -397,8 +464,12 @@ private fun ArrangementEditor(
                                 Modifier.width(56.dp).fillMaxSize()
                                     .border(0.5.dp, Line)
                                     .clickable {
-                                        if (patternIndex >= 0) onOpenPattern(index, patternIndex)
-                                        else onAddPattern(index, bar)
+                                        if (patternIndex >= 0) {
+                                            if (track.midi) onOpenPattern(index, patternIndex)
+                                            else onSelectTrack(index)
+                                        } else if (track.midi) {
+                                            onAddPattern(index, bar)
+                                        }
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -411,7 +482,7 @@ private fun ArrangementEditor(
                                             .clickable { onOpenPattern(index, patternIndex) },
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text("MIDI", color = track.colour, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                        Text(if (track.midi) "MIDI" else "AUDIO", color = track.colour, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                                     }
                                 } else {
                                     Text("+", color = Line, fontSize = 17.sp)
@@ -582,10 +653,12 @@ private fun AutomationEditor(
 }
 
 @Composable
-private fun BrowserPanel(onClose: () -> Unit) {
+private fun BrowserPanel(onClose: () -> Unit, onImportAudio: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("PROJECT EXPLORER", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            SmallAction("IMPORT AUDIO", onImportAudio)
+            Spacer(Modifier.width(6.dp))
             SmallAction("CLOSE", onClose)
         }
         Spacer(Modifier.height(10.dp))

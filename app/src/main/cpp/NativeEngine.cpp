@@ -57,11 +57,8 @@ void rebuildClipIndex()
             if (auto* midi = dynamic_cast<te::MidiClip*>(item))
                 found.push_back(midi);
 
-        if (found.empty())
-            found.push_back(makeMidiClip(*track, 0.0, 16.0));
-
         clipsByTrack.push_back(found);
-        activeClips.push_back(found.front());
+        activeClips.push_back(found.empty() ? nullptr : found.front());
     }
 }
 
@@ -206,6 +203,65 @@ Java_org_studiotouch_app_NativeBridge_addTrack(JNIEnv* env, jobject, jstring tra
     return tracks.size() - 1;
 }
 
+
+extern "C"
+JNIEXPORT jint JNICALL
+Java_org_studiotouch_app_NativeBridge_addAudioTrack(JNIEnv* env, jobject, jstring trackName)
+{
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (edit == nullptr)
+        return -1;
+
+    auto tracks = te::getAudioTracks(*edit);
+    edit->ensureNumberOfAudioTracks(tracks.size() + 1);
+    tracks = te::getAudioTracks(*edit);
+
+    auto* track = tracks.getLast();
+    track->setName(fromJava(env, trackName));
+    track->setColour(juce::Colour(0xffd29a68));
+
+    clipsByTrack.emplace_back();
+    activeClips.push_back(nullptr);
+    edit->restartPlayback();
+    te::EditFileOperations(*edit).save(true, true, false);
+    return tracks.size() - 1;
+}
+
+extern "C"
+JNIEXPORT jboolean JNICALL
+Java_org_studiotouch_app_NativeBridge_importAudioFile(JNIEnv* env, jobject,
+                                                       jstring sourcePath, jint trackIndex)
+{
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (edit == nullptr)
+        return JNI_FALSE;
+
+    auto tracks = te::getAudioTracks(*edit);
+    if (trackIndex < 0 || trackIndex >= tracks.size())
+        return JNI_FALSE;
+
+    const auto file = juce::File(fromJava(env, sourcePath));
+    if (!file.existsAsFile())
+        return JNI_FALSE;
+
+    te::AudioFile audioFile(*engine, file);
+    if (!audioFile.isValid())
+        return JNI_FALSE;
+
+    auto* track = tracks[trackIndex];
+    const auto clipPosition = te::ClipPosition{
+        { {}, te::TimeDuration::fromSeconds(audioFile.getLength()) }, {}
+    };
+    auto clip = track->insertWaveClip(file.getFileNameWithoutExtension(), file,
+                                      clipPosition, false);
+    if (clip == nullptr)
+        return JNI_FALSE;
+
+    edit->restartPlayback();
+    te::EditFileOperations(*edit).save(true, true, false);
+    return JNI_TRUE;
+}
+
 extern "C"
 JNIEXPORT jint JNICALL
 Java_org_studiotouch_app_NativeBridge_addPattern(JNIEnv*, jobject, jint trackIndex, jint startBar)
@@ -291,16 +347,42 @@ Java_org_studiotouch_app_NativeBridge_trackCount(JNIEnv*, jobject)
 
 extern "C"
 JNIEXPORT void JNICALL
-Java_org_studiotouch_app_NativeBridge_record(JNIEnv*, jobject)
+Java_org_studiotouch_app_NativeBridge_record(JNIEnv*, jobject, jint trackIndex)
 {
     std::lock_guard<std::mutex> lock(engineMutex);
     if (edit == nullptr)
         return;
+
     auto& transport = edit->getTransport();
     if (transport.isRecording())
+    {
         transport.stop(true, false);
-    else
-        transport.record(false);
+        te::EditFileOperations(*edit).save(true, true, false);
+        return;
+    }
+
+    auto tracks = te::getAudioTracks(*edit);
+    if (trackIndex < 0 || trackIndex >= tracks.size())
+        return;
+
+    bool hasInput = false;
+    for (auto instance : edit->getAllInputDevices())
+    {
+        if (instance->getInputDevice().getDeviceType() == te::InputDevice::waveDevice)
+        {
+            [[maybe_unused]] auto result = instance->setTarget(
+                tracks[trackIndex]->itemID, true, &edit->getUndoManager(), 0);
+            instance->setRecordingEnabled(tracks[trackIndex]->itemID, true);
+            hasInput = true;
+        }
+    }
+
+    if (!hasInput)
+        return;
+
+    transport.ensureContextAllocated();
+    edit->restartPlayback();
+    transport.record(false);
 }
 
 extern "C"
