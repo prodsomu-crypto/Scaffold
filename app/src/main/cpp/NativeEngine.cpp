@@ -62,6 +62,25 @@ void rebuildClipIndex()
     }
 }
 
+ 
+void enableWaveInputs()
+{
+    auto& dm = engine->getDeviceManager();
+
+    for (int i = 0; i < dm.getNumWaveInDevices(); ++i)
+        if (auto* input = dm.getWaveInDevice(i))
+            input->setChannelConfiguration(te::ChannelConfiguration::mono());
+
+    for (int i = 0; i < dm.getNumWaveInDevices(); ++i)
+    {
+        if (auto* input = dm.getWaveInDevice(i))
+        {
+            input->setMonitorMode(te::InputDevice::MonitorMode::automatic);
+            input->setEnabled(true);
+        }
+    }
+}
+
 void createStarterProject()
 {
     edit->ensureNumberOfAudioTracks(4);
@@ -133,6 +152,7 @@ Java_org_studiotouch_app_NativeBridge_initialise(JNIEnv* env, jobject, jstring p
             return JNI_FALSE;
 
         edit->editFileRetriever = [] { return editFile; };
+        edit->playInStopEnabled = true;
         if (te::getAudioTracks(*edit).isEmpty())
             createStarterProject();
         else
@@ -311,6 +331,46 @@ Java_org_studiotouch_app_NativeBridge_toggleNote(JNIEnv*, jobject, jint trackInd
     sequence.addNote(pitch, start, te::BeatDuration::fromBeats(1.0), 105, 0, nullptr);
 }
 
+ 
+extern "C"
+JNIEXPORT jboolean JNICALL
+Java_org_studiotouch_app_NativeBridge_addEffect(JNIEnv* env, jobject,
+                                                 jint trackIndex, jstring effectName)
+{
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (edit == nullptr)
+        return JNI_FALSE;
+
+    auto tracks = te::getAudioTracks(*edit);
+    if (trackIndex < 0 || trackIndex >= tracks.size())
+        return JNI_FALSE;
+
+    const auto name = fromJava(env, effectName).toLowerCase();
+    juce::String typeName;
+
+    if (name == "equaliser")      typeName = te::EqualiserPlugin::xmlTypeName;
+    else if (name == "compressor") typeName = te::CompressorPlugin::xmlTypeName;
+    else if (name == "reverb")     typeName = te::ReverbPlugin::xmlTypeName;
+    else if (name == "delay")      typeName = te::DelayPlugin::xmlTypeName;
+    else if (name == "chorus")     typeName = te::ChorusPlugin::xmlTypeName;
+    else
+        return JNI_FALSE;
+
+    auto plugin = edit->getPluginCache().createNewPlugin(typeName, {});
+    if (plugin == nullptr)
+        return JNI_FALSE;
+
+    auto* track = tracks[trackIndex];
+    int insertIndex = track->pluginList.indexOf(track->getVolumePlugin());
+    if (insertIndex < 0)
+        insertIndex = track->pluginList.getPlugins().size();
+
+    track->pluginList.insertPlugin(*plugin, insertIndex, nullptr);
+    edit->restartPlayback();
+    te::EditFileOperations(*edit).save(true, true, false);
+    return JNI_TRUE;
+}
+
 extern "C"
 JNIEXPORT void JNICALL
 Java_org_studiotouch_app_NativeBridge_setTrackVolume(JNIEnv*, jobject, jint trackIndex, jfloat db)
@@ -361,6 +421,9 @@ Java_org_studiotouch_app_NativeBridge_record(JNIEnv*, jobject, jint trackIndex)
         return;
     }
 
+    enableWaveInputs();
+    transport.ensureContextAllocated();
+
     auto tracks = te::getAudioTracks(*edit);
     if (trackIndex < 0 || trackIndex >= tracks.size())
         return;
@@ -380,7 +443,6 @@ Java_org_studiotouch_app_NativeBridge_record(JNIEnv*, jobject, jint trackIndex)
     if (!hasInput)
         return;
 
-    transport.ensureContextAllocated();
     edit->restartPlayback();
     transport.record(false);
 }

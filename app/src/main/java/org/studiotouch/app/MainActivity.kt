@@ -223,6 +223,7 @@ private fun AuroraApp() {
             onStop = {
                 if (ready) NativeBridge.stop()
                 playing = false
+                recording = false
             },
             onRecord = {
                 if (!ready) return@TransportBar
@@ -254,7 +255,14 @@ private fun AuroraApp() {
         }
 
         if (browserOpen) {
-            BrowserPanel(onClose = { browserOpen = false }, onImportAudio = ::importAudio)
+            BrowserPanel(
+                onClose = { browserOpen = false },
+                onImportAudio = ::importAudio,
+                onAddEffect = { name ->
+                    if (ready && !NativeBridge.addEffect(selectedTrack, name))
+                        engineError = "Could not add $name to this track."
+                }
+            )
         } else {
             when (tab) {
                 EditorTab.ARRANGE -> ArrangementEditor(
@@ -316,7 +324,14 @@ private fun AuroraApp() {
                     selectedTrack = selectedTrack,
                     onSelectTrack = { selectedTrack = it }
                 )
-                EditorTab.BROWSER -> BrowserPanel(onClose = { tab = EditorTab.ARRANGE }, onImportAudio = ::importAudio)
+                EditorTab.BROWSER -> BrowserPanel(
+                    onClose = { tab = EditorTab.ARRANGE },
+                    onImportAudio = ::importAudio,
+                    onAddEffect = { name ->
+                        if (ready && !NativeBridge.addEffect(selectedTrack, name))
+                            engineError = "Could not add $name to this track."
+                    }
+                )
             }
         }
 
@@ -653,7 +668,11 @@ private fun AutomationEditor(
 }
 
 @Composable
-private fun BrowserPanel(onClose: () -> Unit, onImportAudio: () -> Unit) {
+private fun BrowserPanel(
+    onClose: () -> Unit,
+    onImportAudio: () -> Unit,
+    onAddEffect: (String) -> Unit
+) {
     Column(Modifier.fillMaxWidth().padding(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("PROJECT EXPLORER", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))

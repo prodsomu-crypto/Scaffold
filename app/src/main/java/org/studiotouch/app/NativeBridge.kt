@@ -8,6 +8,7 @@ object NativeBridge {
     external fun addTrack(trackName: String): Int
     external fun addAudioTrack(trackName: String): Int
     external fun importAudioFile(sourcePath: String, trackIndex: Int): Boolean
+    external fun addEffect(trackIndex: Int, effectName: String): Boolean
     external fun addPattern(trackIndex: Int, startBar: Int): Int
     external fun selectPattern(trackIndex: Int, patternIndex: Int)
     external fun toggleNote(trackIndex: Int, pitch: Int, startBeat: Double)
