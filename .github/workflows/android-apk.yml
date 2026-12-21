@@ -43,6 +43,28 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
+      - name: Install JUCE host build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev \
+            libfreetype6-dev \
+            libfontconfig1-dev \
+            libx11-dev \
+            libxext-dev \
+            libxinerama-dev \
+            libxrandr-dev \
+            libxcursor-dev \
+            libxrender-dev \
+            libxi-dev \
+            libxss-dev \
+            libxtst-dev \
+            libxcomposite-dev \
+            libxdamage-dev \
+            libxfixes-dev \
+            libgtk-3-dev \
+            libglu1-mesa-dev
+
       - name: Build ARM64 release APK
         run: gradle :app:assembleRelease --no-daemon --stacktrace
 
