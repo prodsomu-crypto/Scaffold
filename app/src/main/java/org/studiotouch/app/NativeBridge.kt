@@ -16,6 +16,8 @@ object NativeBridge {
     external fun setTrackVolume(trackIndex: Int, db: Float)
     external fun trackName(trackIndex: Int): String
     external fun trackCount(): Int
-    external fun record(trackIndex: Int)
+    external fun trackIsMidi(trackIndex: Int): Boolean
+    external fun trackHasAudioClip(trackIndex: Int): Boolean
+    external fun record(trackIndex: Int): Boolean
     external fun save()
 }

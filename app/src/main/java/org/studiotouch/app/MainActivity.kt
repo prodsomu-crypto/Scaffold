@@ -107,10 +107,16 @@ private fun AuroraApp() {
             if (ready) {
                 val count = NativeBridge.trackCount()
                 for (index in 0 until count) {
+                    val isMidi = NativeBridge.trackIsMidi(index)
+                    val hasAudio = NativeBridge.trackHasAudioClip(index)
+                    val patterns = mutableStateListOf<Int>()
+                    if (isMidi || hasAudio) patterns.add(0)
                     tracks.add(
                         TrackUi(
                             name = NativeBridge.trackName(index).ifBlank { "Track ${index + 1}" },
-                            colour = TrackColours[index % TrackColours.size]
+                            colour = TrackColours[index % TrackColours.size],
+                            patterns = patterns,
+                            midi = isMidi
                         )
                     )
                 }
@@ -170,8 +176,8 @@ private fun AuroraApp() {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted && ready && tracks.getOrNull(selectedTrack)?.midi == false) {
-            NativeBridge.record(selectedTrack)
-            recording = !recording
+            recording = NativeBridge.record(selectedTrack)
+            if (!recording) engineError = "No enabled audio input was found."
         }
     }
 
@@ -221,7 +227,14 @@ private fun AuroraApp() {
                 }
             },
             onStop = {
-                if (ready) NativeBridge.stop()
+                if (ready) {
+                    if (recording && tracks.getOrNull(selectedTrack)?.midi == false) {
+                        recording = NativeBridge.record(selectedTrack)
+                        if (!recording && 0 !in tracks[selectedTrack].patterns)
+                            tracks[selectedTrack].patterns.add(0)
+                    }
+                    NativeBridge.stop()
+                }
                 playing = false
                 recording = false
             },
@@ -235,8 +248,12 @@ private fun AuroraApp() {
                     context, Manifest.permission.RECORD_AUDIO
                 ) == PackageManager.PERMISSION_GRANTED
                 if (granted) {
-                    NativeBridge.record(selectedTrack)
-                    recording = !recording
+                    val wasRecording = recording
+                    recording = NativeBridge.record(selectedTrack)
+                    if (wasRecording && !recording && 0 !in tracks[selectedTrack].patterns)
+                        tracks[selectedTrack].patterns.add(0)
+                    if (!wasRecording && !recording)
+                        engineError = "No enabled audio input was found."
                 } else {
                     recordPermission.launch(Manifest.permission.RECORD_AUDIO)
                 }

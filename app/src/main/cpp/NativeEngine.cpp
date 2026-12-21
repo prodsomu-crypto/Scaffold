@@ -96,6 +96,7 @@ void createStarterProject()
         tracks[i]->setName(names[i]);
         tracks[i]->setColour(colours[i]);
         addSynth(*tracks[i]);
+        makeMidiClip(*tracks[i], 0.0, 16.0);
     }
 
     rebuildClipIndex();
@@ -406,19 +407,19 @@ Java_org_studiotouch_app_NativeBridge_trackCount(JNIEnv*, jobject)
 }
 
 extern "C"
-JNIEXPORT void JNICALL
+JNIEXPORT jboolean JNICALL
 Java_org_studiotouch_app_NativeBridge_record(JNIEnv*, jobject, jint trackIndex)
 {
     std::lock_guard<std::mutex> lock(engineMutex);
     if (edit == nullptr)
-        return;
+        return JNI_FALSE;
 
     auto& transport = edit->getTransport();
     if (transport.isRecording())
     {
         transport.stop(true, false);
         te::EditFileOperations(*edit).save(true, true, false);
-        return;
+        return JNI_FALSE;
     }
 
     enableWaveInputs();
@@ -426,7 +427,7 @@ Java_org_studiotouch_app_NativeBridge_record(JNIEnv*, jobject, jint trackIndex)
 
     auto tracks = te::getAudioTracks(*edit);
     if (trackIndex < 0 || trackIndex >= tracks.size())
-        return;
+        return JNI_FALSE;
 
     bool hasInput = false;
     for (auto instance : edit->getAllInputDevices())
@@ -441,10 +442,36 @@ Java_org_studiotouch_app_NativeBridge_record(JNIEnv*, jobject, jint trackIndex)
     }
 
     if (!hasInput)
-        return;
+        return JNI_FALSE;
 
     edit->restartPlayback();
     transport.record(false);
+    return transport.isRecording() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C"
+JNIEXPORT jboolean JNICALL
+Java_org_studiotouch_app_NativeBridge_trackIsMidi(JNIEnv*, jobject, jint trackIndex)
+{
+    std::lock_guard<std::mutex> lock(engineMutex);
+    return trackIndex >= 0 && trackIndex < (jint)clipsByTrack.size()
+        && !clipsByTrack[trackIndex].empty() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C"
+JNIEXPORT jboolean JNICALL
+Java_org_studiotouch_app_NativeBridge_trackHasAudioClip(JNIEnv*, jobject, jint trackIndex)
+{
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (edit == nullptr)
+        return JNI_FALSE;
+    auto tracks = te::getAudioTracks(*edit);
+    if (trackIndex < 0 || trackIndex >= tracks.size())
+        return JNI_FALSE;
+    for (auto* item : tracks[trackIndex]->getClips())
+        if (dynamic_cast<te::WaveAudioClip*>(item) != nullptr)
+            return JNI_TRUE;
+    return JNI_FALSE;
 }
 
 extern "C"
