@@ -689,7 +689,23 @@ private fun BrowserPanel(
         ).forEach { (heading, items) ->
             Text(heading, color = Accent, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp, bottom = 5.dp))
             items.forEach { item ->
-                Text("  ›  $item", color = Ink, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
+                val effectName = if (heading == "EFFECTS") when (item) {
+                    "Equaliser" -> "equaliser"
+                    "Compressor" -> "compressor"
+                    "Reverb" -> "reverb"
+                    "Delay" -> "delay"
+                    "Chorus" -> "chorus"
+                    else -> null
+                } else null
+                Text(
+                    "  ›  $item",
+                    color = if (effectName != null) Ink else Muted,
+                    fontSize = 12.sp,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                        .clickable(enabled = effectName != null) {
+                            effectName?.let(onAddEffect)
+                        }
+                )
             }
         }
     }
