@@ -16,6 +16,7 @@ std::unique_ptr<te::Engine> engine;
 std::unique_ptr<te::Edit> edit;
 std::vector<std::vector<te::MidiClip*>> clipsByTrack;
 std::vector<te::MidiClip*> activeClips;
+const te::MPESourceID previewMidiSource = te::createUniqueMPESourceID();
 juce::File editFile;
 
 juce::String fromJava(JNIEnv* env, jstring value)
@@ -447,6 +448,47 @@ Java_org_studiotouch_app_NativeBridge_record(JNIEnv*, jobject, jint trackIndex)
     edit->restartPlayback();
     transport.record(false);
     return transport.isRecording() ? JNI_TRUE : JNI_FALSE;
+}
+
+
+extern "C"
+JNIEXPORT jboolean JNICALL
+Java_org_studiotouch_app_NativeBridge_previewNote(JNIEnv*, jobject, jint trackIndex, jint pitch, jint velocity)
+{
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (edit == nullptr || pitch < 0 || pitch > 127)
+        return JNI_FALSE;
+
+    auto tracks = te::getAudioTracks(*edit);
+    if (trackIndex < 0 || trackIndex >= tracks.size()
+        || trackIndex >= (jint)clipsByTrack.size()
+        || clipsByTrack[trackIndex].empty())
+        return JNI_FALSE;
+
+    edit->getTransport().ensureContextAllocated();
+    tracks[trackIndex]->injectLiveMidiMessage(
+        juce::MidiMessage::noteOn(1, pitch, (juce::uint8)juce::jlimit(1, 127, velocity)),
+        previewMidiSource);
+    return JNI_TRUE;
+}
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_org_studiotouch_app_NativeBridge_releasePreviewNote(JNIEnv*, jobject, jint trackIndex, jint pitch)
+{
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (edit == nullptr || pitch < 0 || pitch > 127)
+        return;
+
+    auto tracks = te::getAudioTracks(*edit);
+    if (trackIndex < 0 || trackIndex >= tracks.size()
+        || trackIndex >= (jint)clipsByTrack.size()
+        || clipsByTrack[trackIndex].empty())
+        return;
+
+    tracks[trackIndex]->injectLiveMidiMessage(
+        juce::MidiMessage::noteOff(1, pitch),
+        previewMidiSource);
 }
 
 extern "C"

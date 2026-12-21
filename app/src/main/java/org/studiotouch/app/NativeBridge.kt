@@ -18,6 +18,8 @@ object NativeBridge {
     external fun trackCount(): Int
     external fun trackIsMidi(trackIndex: Int): Boolean
     external fun trackHasAudioClip(trackIndex: Int): Boolean
+    external fun previewNote(trackIndex: Int, pitch: Int, velocity: Int): Boolean
+    external fun releasePreviewNote(trackIndex: Int, pitch: Int)
     external fun record(trackIndex: Int): Boolean
     external fun save()
 }

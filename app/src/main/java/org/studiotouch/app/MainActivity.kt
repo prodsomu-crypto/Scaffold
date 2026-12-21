@@ -26,6 +26,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -63,8 +66,8 @@ private val TrackColours = listOf(
     Color(0xff76a7e8), Color(0xffe58b9e), Color(0xffb4cc77)
 )
 
-private enum class EditorTab(val label: String) {
-    ARRANGE("SEQUENCER"), PIANO("PIANO ROLL"), AUTOMATION("AUTOMATION"), MIXER("MIXER"), BROWSER("BROWSER")
+private enum class EditorTab(val shortLabel: String, val fullLabel: String) {
+    ARRANGE("SEQ", "SEQUENCER"), PIANO("ROLL", "PIANO ROLL"), AUTOMATION("AUTO", "AUTOMATION"), MIXER("MIX", "MIXER")
 }
 
 private class TrackUi(
@@ -98,6 +101,7 @@ private fun AuroraApp() {
     var selectedTrack by remember { mutableIntStateOf(0) }
     var selectedPattern by remember { mutableIntStateOf(0) }
     var browserOpen by remember { mutableStateOf(false) }
+    var pianoOpen by remember { mutableStateOf(false) }
     var notes by remember { mutableStateOf(setOf<Pair<Int, Int>>()) }
 
     LaunchedEffect(Unit) {
@@ -207,8 +211,10 @@ private fun AuroraApp() {
     ) {
         TopBar(
             ready = ready,
+            pianoOpen = pianoOpen,
             onSave = { if (ready) NativeBridge.save() },
-            onBrowser = { browserOpen = !browserOpen }
+            onBrowser = { browserOpen = !browserOpen },
+            onPiano = { pianoOpen = !pianoOpen }
         )
 
         TransportBar(
@@ -260,105 +266,126 @@ private fun AuroraApp() {
             }
         )
 
-        TabBar(tab = tab, onTab = { tab = it; browserOpen = false })
+        Row(
+            Modifier.weight(1f).fillMaxWidth()
+        ) {
+            EditorRail(
+                tab = tab,
+                browserOpen = browserOpen,
+                onTab = { tab = it },
+                onProject = { browserOpen = !browserOpen }
+            )
 
-        if (engineError.isNotBlank()) {
-            Text(
-                engineError,
-                color = Color(0xffff9b9b),
-                fontSize = 12.sp,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-            )
-        }
+            Box(Modifier.weight(1f).fillMaxHeight()) {
+                Column(Modifier.fillMaxSize()) {
+                    if (engineError.isNotBlank()) {
+                        Text(
+                            engineError,
+                            color = Color(0xffff9b9b),
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
 
-        if (browserOpen) {
-            BrowserPanel(
-                onClose = { browserOpen = false },
-                onImportAudio = ::importAudio,
-                onAddEffect = { name ->
-                    if (ready && !NativeBridge.addEffect(selectedTrack, name))
-                        engineError = "Could not add $name to this track."
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        when (tab) {
+                            EditorTab.ARRANGE -> ArrangementEditor(
+                                tracks = tracks,
+                                selectedTrack = selectedTrack,
+                                onSelectTrack = { selectedTrack = it },
+                                onOpenPattern = ::choosePattern,
+                                onAddPattern = { trackIndex, bar ->
+                                    if (ready) {
+                                        val created = NativeBridge.addPattern(trackIndex, bar)
+                                        if (created >= 0) {
+                                            tracks[trackIndex].patterns.add(bar)
+                                            choosePattern(trackIndex, created)
+                                        }
+                                    }
+                                },
+                                onAddTrack = {
+                                    if (ready) {
+                                        val name = "MIDI ${tracks.count { it.midi } + 1}"
+                                        val index = NativeBridge.addTrack(name)
+                                        if (index >= 0) {
+                                            tracks.add(TrackUi(name, TrackColours[index % TrackColours.size]))
+                                            selectedTrack = index
+                                        }
+                                    }
+                                },
+                                onAddAudioTrack = {
+                                    if (ready) {
+                                        val name = "Audio ${tracks.count { !it.midi } + 1}"
+                                        val index = NativeBridge.addAudioTrack(name)
+                                        if (index >= 0) {
+                                            tracks.add(TrackUi(name, TrackColours[index % TrackColours.size], mutableStateListOf<Int>(), false))
+                                            selectedTrack = index
+                                        }
+                                    }
+                                }
+                            )
+                            EditorTab.PIANO -> PianoRollEditor(
+                                trackName = tracks.getOrNull(selectedTrack)?.name ?: "MIDI",
+                                notes = notes,
+                                onToggle = { pitch, beat ->
+                                    if (ready) {
+                                        NativeBridge.toggleNote(selectedTrack, pitch, beat.toDouble())
+                                        notes = if ((pitch to beat) in notes) notes - (pitch to beat)
+                                        else notes + (pitch to beat)
+                                    }
+                                },
+                                onBack = { tab = EditorTab.ARRANGE }
+                            )
+                            EditorTab.MIXER -> MixerEditor(
+                                tracks = tracks,
+                                onVolume = { index, value ->
+                                    tracks[index].volume = value
+                                    if (ready) NativeBridge.setTrackVolume(index, value)
+                                }
+                            )
+                            EditorTab.AUTOMATION -> AutomationEditor(
+                                tracks = tracks,
+                                selectedTrack = selectedTrack,
+                                onSelectTrack = { selectedTrack = it }
+                            )
+                        }
+                    }
                 }
-            )
-        } else {
-            when (tab) {
-                EditorTab.ARRANGE -> ArrangementEditor(
-                    tracks = tracks,
-                    selectedTrack = selectedTrack,
-                    onSelectTrack = { selectedTrack = it },
-                    onOpenPattern = ::choosePattern,
-                    onAddPattern = { trackIndex, bar ->
-                        if (ready) {
-                            val created = NativeBridge.addPattern(trackIndex, bar)
-                            if (created >= 0) {
-                                tracks[trackIndex].patterns.add(bar)
-                                choosePattern(trackIndex, created)
-                            }
+
+                if (browserOpen) {
+                    BrowserPanel(
+                        modifier = Modifier.align(Alignment.CenterEnd).width(248.dp).fillMaxHeight(),
+                        onClose = { browserOpen = false },
+                        onImportAudio = ::importAudio,
+                        onAddEffect = { name ->
+                            if (ready && !NativeBridge.addEffect(selectedTrack, name))
+                                engineError = "Could not add $name to this track."
                         }
-                    },
-                    onAddTrack = {
-                    if (ready) {
-                        val name = "MIDI ${tracks.count { it.midi } + 1}"
-                        val index = NativeBridge.addTrack(name)
-                        if (index >= 0) {
-                            tracks.add(TrackUi(name, TrackColours[index % TrackColours.size]))
-                            selectedTrack = index
-                        }
-                    }
-                },
-                onAddAudioTrack = {
-                    if (ready) {
-                        val name = "Audio ${tracks.count { !it.midi } + 1}"
-                        val index = NativeBridge.addAudioTrack(name)
-                        if (index >= 0) {
-                            tracks.add(TrackUi(name, TrackColours[index % TrackColours.size], mutableStateListOf<Int>(), false))
-                            selectedTrack = index
-                        }
-                    }
+                    )
                 }
-            )
-                EditorTab.PIANO -> PianoRollEditor(
-                    trackName = tracks.getOrNull(selectedTrack)?.name ?: "MIDI",
-                    notes = notes,
-                    onToggle = { pitch, beat ->
-                        if (ready) {
-                            NativeBridge.toggleNote(selectedTrack, pitch, beat.toDouble())
-                            notes = if ((pitch to beat) in notes) notes - (pitch to beat)
-                            else notes + (pitch to beat)
-                        }
-                    },
-                    onBack = { tab = EditorTab.ARRANGE }
-                )
-                EditorTab.MIXER -> MixerEditor(
-                    tracks = tracks,
-                    onVolume = { index, value ->
-                        tracks[index].volume = value
-                        if (ready) NativeBridge.setTrackVolume(index, value)
-                    }
-                )
-                EditorTab.AUTOMATION -> AutomationEditor(
-                    tracks = tracks,
-                    selectedTrack = selectedTrack,
-                    onSelectTrack = { selectedTrack = it }
-                )
-                EditorTab.BROWSER -> BrowserPanel(
-                    onClose = { tab = EditorTab.ARRANGE },
-                    onImportAudio = ::importAudio,
-                    onAddEffect = { name ->
-                        if (ready && !NativeBridge.addEffect(selectedTrack, name))
-                            engineError = "Could not add $name to this track."
-                    }
-                )
             }
         }
 
-        Spacer(Modifier.weight(1f))
+        if (pianoOpen) {
+            PianoKeyboard(
+                trackName = tracks.getOrNull(selectedTrack)?.name ?: "No track selected",
+                onNoteDown = { pitch ->
+                    if (ready && tracks.getOrNull(selectedTrack)?.midi == true)
+                        NativeBridge.previewNote(selectedTrack, pitch, 105)
+                },
+                onNoteUp = { pitch ->
+                    if (ready && tracks.getOrNull(selectedTrack)?.midi == true)
+                        NativeBridge.releasePreviewNote(selectedTrack, pitch)
+                }
+            )
+        }
+
         BottomStatusBar(ready = ready, trackCount = tracks.size, bpm = bpm)
     }
 }
 
 @Composable
-private fun TopBar(ready: Boolean, onSave: () -> Unit, onBrowser: () -> Unit) {
+private fun TopBar(ready: Boolean, pianoOpen: Boolean, onSave: () -> Unit, onBrowser: () -> Unit, onPiano: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().background(Panel).padding(horizontal = 13.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -367,8 +394,10 @@ private fun TopBar(ready: Boolean, onSave: () -> Unit, onBrowser: () -> Unit) {
             Text("AURORA", color = Accent, fontSize = 16.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
             Text("Untitled project", color = Muted, fontSize = 11.sp)
         }
-        SmallAction("FILES", onBrowser)
-        Spacer(Modifier.width(7.dp))
+        SmallAction("PROJECT", onBrowser)
+        Spacer(Modifier.width(6.dp))
+        SmallAction(if (pianoOpen) "HIDE KEYS" else "PIANO", onPiano)
+        Spacer(Modifier.width(6.dp))
         SmallAction("SAVE", onSave, enabled = ready)
         Spacer(Modifier.width(7.dp))
         Text("⋮", color = Ink, fontSize = 23.sp, modifier = Modifier.padding(horizontal = 5.dp))
@@ -404,26 +433,82 @@ private fun TransportBar(
 }
 
 @Composable
-private fun TabBar(tab: EditorTab, onTab: (EditorTab) -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().background(Panel).horizontalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp, vertical = 7.dp),
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+private fun EditorRail(
+    tab: EditorTab,
+    browserOpen: Boolean,
+    onTab: (EditorTab) -> Unit,
+    onProject: () -> Unit
+) {
+    Column(
+        Modifier.width(54.dp).fillMaxHeight().background(Panel).padding(horizontal = 4.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        EditorTab.entries.forEach { item ->
-            val selected = item == tab
+        listOf(EditorTab.ARRANGE, EditorTab.PIANO, EditorTab.AUTOMATION, EditorTab.MIXER).forEach { item ->
             Box(
-                modifier = Modifier.clip(RoundedCornerShape(6.dp))
-                    .background(if (selected) Panel2 else Color.Transparent)
-                    .clickable { onTab(item) }.padding(horizontal = 11.dp, vertical = 9.dp)
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
+                    .background(if (tab == item) Panel2 else Color.Transparent)
+                    .clickable { onTab(item) }.padding(vertical = 11.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Text(
-                    item.label,
-                    color = if (selected) Accent else Muted,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.6.sp
-                )
+                Text(item.shortLabel, color = if (tab == item) Accent else Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        Spacer(Modifier.weight(1f))
+        Box(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
+                .background(if (browserOpen) Panel2 else Color.Transparent)
+                .clickable(onClick = onProject).padding(vertical = 11.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("PRJ", color = if (browserOpen) Accent else Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun PianoKeyboard(
+    trackName: String,
+    onNoteDown: (Int) -> Unit,
+    onNoteUp: (Int) -> Unit
+) {
+    Column(Modifier.fillMaxWidth().background(Panel).padding(horizontal = 8.dp, vertical = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            Text("POP-UP PIANO", color = Ink, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.width(8.dp))
+            Text(trackName, color = Muted, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.weight(1f))
+            Text("HOLD TO PREVIEW", color = Muted, fontSize = 8.sp)
+        }
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            (48..72).forEach { pitch ->
+                val isSharp = pitch % 12 in setOf(1, 3, 6, 8, 10)
+                Box(
+                    Modifier.width(if (isSharp) 25.dp else 34.dp).height(72.dp)
+                        .clip(RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp))
+                        .background(if (isSharp) Color(0xff252b33) else Color(0xffe5e8e7))
+                        .border(1.dp, if (isSharp) Color(0xff39424d) else Color(0xffaeb7b7), RoundedCornerShape(bottomStart = 4.dp, bottomEnd = 4.dp))
+                        .pointerInput(pitch) {
+                            detectTapGestures(onPress = {
+                                onNoteDown(pitch)
+                                try {
+                                    tryAwaitRelease()
+                                } finally {
+                                    onNoteUp(pitch)
+                                }
+                            })
+                        },
+                    contentAlignment = Alignment.BottomCenter
+                ) {
+                    Text(
+                        noteName(pitch),
+                        color = if (isSharp) Color(0xffc7d0d6) else Color(0xff333c42),
+                        fontSize = 8.sp,
+                        modifier = Modifier.padding(bottom = 5.dp)
+                    )
+                }
             }
         }
     }
@@ -582,7 +667,7 @@ private fun PianoRollEditor(
                     ) {
                         Text(noteName(pitch), color = if (black) Muted else Ink, fontSize = 8.sp)
                     }
-                    Row {
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
                         (0..15).forEach { beat ->
                             val active = (pitch to beat) in notes
                             Box(
@@ -686,13 +771,14 @@ private fun AutomationEditor(
 
 @Composable
 private fun BrowserPanel(
+    modifier: Modifier = Modifier,
     onClose: () -> Unit,
     onImportAudio: () -> Unit,
     onAddEffect: (String) -> Unit
 ) {
-    Column(Modifier.fillMaxWidth().padding(14.dp)) {
+    Column(modifier.background(Panel).verticalScroll(rememberScrollState()).padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("PROJECT EXPLORER", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("PROJECT", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             SmallAction("IMPORT AUDIO", onImportAudio)
             Spacer(Modifier.width(6.dp))
             SmallAction("CLOSE", onClose)
