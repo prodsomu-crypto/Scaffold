@@ -65,13 +65,14 @@ private enum class EditorTab(val label: String) {
     ARRANGE("SEQUENCER"), PIANO("PIANO ROLL"), AUTOMATION("AUTOMATION"), MIXER("MIXER"), BROWSER("BROWSER")
 }
 
-private data class TrackUi(
+private class TrackUi(
     val name: String,
     val colour: Color,
     val patterns: MutableList<Int> = mutableStateListOf(0),
-    var volume by mutableFloatStateOf(0f),
     val midi: Boolean = true
-)
+) {
+    var volume by mutableFloatStateOf(0f)
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
