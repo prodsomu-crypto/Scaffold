@@ -3,6 +3,7 @@
 #include <mutex>
 #include <vector>
 #include <cmath>
+#include <sstream>
 #include <tracktion_engine/tracktion_engine.h>
 
 namespace te = tracktion;
@@ -309,4 +310,24 @@ Java_org_studiotouch_app_NativeBridge_save(JNIEnv*, jobject)
     std::lock_guard<std::mutex> lock(engineMutex);
     if (edit != nullptr)
         te::EditFileOperations(*edit).save(true, true, false);
+}
+
+extern "C"
+JNIEXPORT jstring JNICALL
+Java_org_studiotouch_app_NativeBridge_listNotes(JNIEnv* env, jobject, jint trackIndex, jint patternIndex)
+{
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (trackIndex < 0 || trackIndex >= (jint)clipsByTrack.size()
+        || patternIndex < 0 || patternIndex >= (jint)clipsByTrack[trackIndex].size())
+        return env->NewStringUTF("");
+    auto* clip = clipsByTrack[trackIndex][patternIndex];
+    if (clip == nullptr)
+        return env->NewStringUTF("");
+
+    std::ostringstream output;
+    const auto& sequence = clip->getSequence();
+    for (auto* note : sequence.getNotes())
+        output << note->getNoteNumber() << ","
+               << (int)std::lround(note->getStartBeat().inBeats()) << ";";
+    return env->NewStringUTF(output.str().c_str());
 }

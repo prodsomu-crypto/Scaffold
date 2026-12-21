@@ -9,6 +9,7 @@ object NativeBridge {
     external fun addPattern(trackIndex: Int, startBar: Int): Int
     external fun selectPattern(trackIndex: Int, patternIndex: Int)
     external fun toggleNote(trackIndex: Int, pitch: Int, startBeat: Double)
+    external fun listNotes(trackIndex: Int, patternIndex: Int): String
     external fun setTrackVolume(trackIndex: Int, db: Float)
     external fun trackName(trackIndex: Int): String
     external fun trackCount(): Int

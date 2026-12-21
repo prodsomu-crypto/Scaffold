@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -67,8 +68,8 @@ private enum class EditorTab(val label: String) {
 private data class TrackUi(
     val name: String,
     val colour: Color,
-    val patterns: MutableList<Int> = mutableListOf(0),
-    var volume: Float = 0f,
+    val patterns: MutableList<Int> = mutableStateListOf(0),
+    var volume by mutableFloatStateOf(0f),
     val midi: Boolean = true
 )
 
