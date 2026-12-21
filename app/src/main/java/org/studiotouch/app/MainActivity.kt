@@ -1,232 +1,642 @@
 package org.studiotouch.app
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import com.rmsl.juce.Java
 
-private val Bg = Color(0xFF17191F)
-private val Panel = Color(0xFF222630)
-private val Panel2 = Color(0xFF2B303B)
-private val Accent = Color(0xFF77D5C5)
-private val TextMain = Color(0xFFE9EDF2)
-private val TextMuted = Color(0xFF9AA4B2)
+private val Bg = Color(0xff101216)
+private val Panel = Color(0xff191d23)
+private val Panel2 = Color(0xff222832)
+private val Line = Color(0xff303844)
+private val Muted = Color(0xff909ba9)
+private val Ink = Color(0xffedf1f5)
+private val Accent = Color(0xff8bdecf)
+private val TrackColours = listOf(
+    Color(0xff71c8ba), Color(0xffa88be8), Color(0xffe4a45c),
+    Color(0xff76a7e8), Color(0xffe58b9e), Color(0xffb4cc77)
+)
+
+private enum class EditorTab(val label: String) {
+    ARRANGE("SEQUENCER"), PIANO("PIANO ROLL"), AUTOMATION("AUTOMATION"), MIXER("MIXER"), BROWSER("BROWSER")
+}
+
+private data class TrackUi(
+    val name: String,
+    val colour: Color,
+    val patterns: MutableList<Int> = mutableListOf(0),
+    var volume: Float = 0f,
+    val midi: Boolean = true
+)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { StudioTouchApp() }
+        window.statusBarColor = android.graphics.Color.rgb(16, 18, 22)
+        window.navigationBarColor = android.graphics.Color.rgb(16, 18, 22)
+        setContent { AuroraApp() }
     }
 }
 
 @Composable
-fun StudioTouchApp() {
-    var playing by remember { mutableStateOf(false) }
-    var activeTab by remember { mutableStateOf("Sequencer") }
-    var showProject by remember { mutableStateOf(false) }
-    var tempoMenuExpanded by remember { mutableStateOf(false) }
+private fun AuroraApp() {
     val context = LocalContext.current
-    val preferences = remember(context) {
-        context.getSharedPreferences("studiotouch_project", 0)
-    }
-    var tempo by remember { mutableIntStateOf(120) }
-    var projectRestored by remember { mutableStateOf(false) }
-    val tracks = listOf("Lead", "Bass", "Drums", "Pad")
-    val patterns = remember {
-        mutableStateListOf(
-            mutableStateListOf(true, true, false, false, true, true, false, false),
-            mutableStateListOf(true, false, true, false, true, false, true, false),
-            mutableStateListOf(true, false, true, false, true, false, true, false),
-            mutableStateListOf(false, false, true, true, false, false, true, true)
-        )
-    }
+    val tracks = remember { mutableStateListOf<TrackUi>() }
+    var ready by remember { mutableStateOf(false) }
+    var engineError by remember { mutableStateOf("") }
+    var playing by remember { mutableStateOf(false) }
+    var recording by remember { mutableStateOf(false) }
+    var bpm by remember { mutableIntStateOf(100) }
+    var tab by remember { mutableStateOf(EditorTab.ARRANGE) }
+    var selectedTrack by remember { mutableIntStateOf(0) }
+    var selectedPattern by remember { mutableIntStateOf(0) }
+    var browserOpen by remember { mutableStateOf(false) }
+    var notes by remember { mutableStateOf(setOf<Pair<Int, Int>>()) }
 
     LaunchedEffect(Unit) {
-        tempo = preferences.getInt("tempo", 120).coerceIn(40, 240)
-        preferences.getString("patterns", null)
-            ?.split("|")
-            ?.forEachIndexed { rowIndex, savedRow ->
-                if (rowIndex < patterns.size) {
-                    savedRow.forEachIndexed { columnIndex, value ->
-                        if (columnIndex < patterns[rowIndex].size) {
-                            patterns[rowIndex][columnIndex] = value == '1'
-                        }
-                    }
+        try {
+            Java.initialiseJUCE(context.applicationContext)
+            ready = NativeBridge.initialise(context.filesDir.absolutePath)
+            if (ready) {
+                val count = NativeBridge.trackCount()
+                for (index in 0 until count) {
+                    tracks.add(
+                        TrackUi(
+                            name = NativeBridge.trackName(index).ifBlank { "Track ${index + 1}" },
+                            colour = TrackColours[index % TrackColours.size]
+                        )
+                    )
                 }
+            } else {
+                engineError = "Audio engine could not start."
             }
-        projectRestored = true
-    }
-
-    val patternSnapshot = patterns.map { row ->
-        row.joinToString("") { enabled -> if (enabled) "1" else "0" }
-    }
-    LaunchedEffect(tempo, patternSnapshot, projectRestored) {
-        if (projectRestored) {
-            preferences.edit()
-                .putInt("tempo", tempo)
-                .putString("patterns", patternSnapshot.joinToString("|"))
-                .apply()
+        } catch (error: Throwable) {
+            engineError = error.message ?: "Audio engine could not start."
         }
     }
 
-    MaterialTheme(colorScheme = darkColorScheme(
-        background = Bg, surface = Panel, primary = Accent,
-        onBackground = TextMain, onSurface = TextMain
-    )) {
-        Column(Modifier.fillMaxSize().background(Bg).padding(10.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("STUDIOTOUCH", color = Accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    Text("Untitled project", color = TextMain, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+    val recordPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted && ready) {
+            NativeBridge.record()
+            recording = !recording
+        }
+    }
+
+    fun choosePattern(trackIndex: Int, patternIndex: Int) {
+        selectedTrack = trackIndex
+        selectedPattern = patternIndex
+        NativeBridge.selectPattern(trackIndex, patternIndex)
+        notes = NativeBridge.listNotes(trackIndex, patternIndex)
+            .split(";")
+            .mapNotNull { item ->
+                val parts = item.split(",")
+                if (parts.size == 2) {
+                    val pitch = parts[0].toIntOrNull()
+                    val beat = parts[1].toIntOrNull()
+                    if (pitch != null && beat != null) pitch to beat else null
+                } else null
+            }.toSet()
+        tab = EditorTab.PIANO
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize().background(Bg)
+    ) {
+        TopBar(
+            ready = ready,
+            onSave = { if (ready) NativeBridge.save() },
+            onBrowser = { browserOpen = !browserOpen }
+        )
+
+        TransportBar(
+            bpm = bpm,
+            playing = playing,
+            recording = recording,
+            ready = ready,
+            onBpm = {
+                bpm = it
+                if (ready) NativeBridge.setTempo(it)
+            },
+            onPlay = {
+                if (ready) {
+                    NativeBridge.play()
+                    playing = !playing
                 }
-                TextButton(onClick = { showProject = !showProject }) { Text("PROJECT") }
-                TextButton(onClick = { playing = !playing }) {
-                    Text(if (playing) "STOP" else "PLAY", color = Accent, fontWeight = FontWeight.Bold)
+            },
+            onStop = {
+                if (ready) NativeBridge.stop()
+                playing = false
+            },
+            onRecord = {
+                if (!ready) return@TransportBar
+                val granted = ContextCompat.checkSelfPermission(
+                    context, Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                if (granted) {
+                    NativeBridge.record()
+                    recording = !recording
+                } else {
+                    recordPermission.launch(Manifest.permission.RECORD_AUDIO)
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Row(
-                Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(12.dp)).padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+        )
+
+        TabBar(tab = tab, onTab = { tab = it; browserOpen = false })
+
+        if (engineError.isNotBlank()) {
+            Text(
+                engineError,
+                color = Color(0xffff9b9b),
+                fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+            )
+        }
+
+        if (browserOpen) {
+            BrowserPanel(onClose = { browserOpen = false })
+        } else {
+            when (tab) {
+                EditorTab.ARRANGE -> ArrangementEditor(
+                    tracks = tracks,
+                    selectedTrack = selectedTrack,
+                    onSelectTrack = { selectedTrack = it },
+                    onOpenPattern = ::choosePattern,
+                    onAddPattern = { trackIndex, bar ->
+                        if (ready) {
+                            val created = NativeBridge.addPattern(trackIndex, bar)
+                            if (created >= 0) {
+                                tracks[trackIndex].patterns.add(bar)
+                                choosePattern(trackIndex, created)
+                            }
+                        }
+                    },
+                    onAddTrack = {
+                        if (ready) {
+                            val name = "MIDI ${tracks.size + 1}"
+                            val index = NativeBridge.addTrack(name)
+                            if (index >= 0) {
+                                tracks.add(TrackUi(name, TrackColours[index % TrackColours.size]))
+                                selectedTrack = index
+                            }
+                        }
+                    }
+                )
+                EditorTab.PIANO -> PianoRollEditor(
+                    trackName = tracks.getOrNull(selectedTrack)?.name ?: "MIDI",
+                    notes = notes,
+                    onToggle = { pitch, beat ->
+                        if (ready) {
+                            NativeBridge.toggleNote(selectedTrack, pitch, beat.toDouble())
+                            notes = if ((pitch to beat) in notes) notes - (pitch to beat)
+                            else notes + (pitch to beat)
+                        }
+                    },
+                    onBack = { tab = EditorTab.ARRANGE }
+                )
+                EditorTab.MIXER -> MixerEditor(
+                    tracks = tracks,
+                    onVolume = { index, value ->
+                        tracks[index].volume = value
+                        if (ready) NativeBridge.setTrackVolume(index, value)
+                    }
+                )
+                EditorTab.AUTOMATION -> AutomationEditor(
+                    tracks = tracks,
+                    selectedTrack = selectedTrack,
+                    onSelectTrack = { selectedTrack = it }
+                )
+                EditorTab.BROWSER -> BrowserPanel(onClose = { tab = EditorTab.ARRANGE })
+            }
+        }
+
+        Spacer(Modifier.weight(1f))
+        BottomStatusBar(ready = ready, trackCount = tracks.size, bpm = bpm)
+    }
+}
+
+@Composable
+private fun TopBar(ready: Boolean, onSave: () -> Unit, onBrowser: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().background(Panel).padding(horizontal = 13.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("AURORA", color = Accent, fontSize = 16.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+            Text("Untitled project", color = Muted, fontSize = 11.sp)
+        }
+        SmallAction("FILES", onBrowser)
+        Spacer(Modifier.width(7.dp))
+        SmallAction("SAVE", onSave, enabled = ready)
+        Spacer(Modifier.width(7.dp))
+        Text("⋮", color = Ink, fontSize = 23.sp, modifier = Modifier.padding(horizontal = 5.dp))
+    }
+}
+
+@Composable
+private fun TransportBar(
+    bpm: Int,
+    playing: Boolean,
+    recording: Boolean,
+    ready: Boolean,
+    onBpm: (Int) -> Unit,
+    onPlay: () -> Unit,
+    onStop: () -> Unit,
+    onRecord: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().background(Bg).padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        SmallAction(if (playing) "Ⅱ" else "▶", onPlay, enabled = ready, active = playing)
+        SmallAction("■", onStop, enabled = ready)
+        SmallAction("● REC", onRecord, enabled = ready, active = recording)
+        Spacer(Modifier.weight(1f))
+        Text("BPM", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        SmallAction("−", { onBpm((bpm - 1).coerceAtLeast(40)) })
+        Text("$bpm", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        SmallAction("+", { onBpm((bpm + 1).coerceAtMost(240)) })
+        Text("4/4", color = Muted, fontSize = 11.sp, modifier = Modifier.padding(start = 5.dp))
+    }
+}
+
+@Composable
+private fun TabBar(tab: EditorTab, onTab: (EditorTab) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().background(Panel).horizontalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        EditorTab.entries.forEach { item ->
+            val selected = item == tab
+            Box(
+                modifier = Modifier.clip(RoundedCornerShape(6.dp))
+                    .background(if (selected) Panel2 else Color.Transparent)
+                    .clickable { onTab(item) }.padding(horizontal = 11.dp, vertical = 9.dp)
             ) {
-                Box {
-                    Text(
-                        "$tempo BPM  ▾",
-                        color = TextMain,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable { tempoMenuExpanded = true }
-                    )
-                    DropdownMenu(
-                        expanded = tempoMenuExpanded,
-                        onDismissRequest = { tempoMenuExpanded = false }
+                Text(
+                    item.label,
+                    color = if (selected) Accent else Muted,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.6.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArrangementEditor(
+    tracks: List<TrackUi>,
+    selectedTrack: Int,
+    onSelectTrack: (Int) -> Unit,
+    onOpenPattern: (Int, Int) -> Unit,
+    onAddPattern: (Int, Int) -> Unit,
+    onAddTrack: () -> Unit
+) {
+    Column(Modifier.fillMaxWidth().padding(top = 9.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("ARRANGEMENT", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
+            SmallAction("+ MIDI TRACK", onAddTrack)
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 5.dp)) {
+            Box(Modifier.width(106.dp).height(30.dp).background(Panel))
+            Row(Modifier.horizontalScroll(rememberScrollState()).background(Panel)) {
+                (1..8).forEach { bar ->
+                    Box(Modifier.width(56.dp).height(30.dp), contentAlignment = Alignment.Center) {
+                        Text(bar.toString(), color = Muted, fontSize = 10.sp)
+                    }
+                }
+            }
+        }
+        LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+            items(tracks.size) { index ->
+                val track = tracks[index]
+                Row(
+                    Modifier.fillMaxWidth().height(66.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        Modifier.width(106.dp).fillMaxSize()
+                            .background(if (selectedTrack == index) Panel2 else Panel)
+                            .clickable { onSelectTrack(index) }
+                            .padding(horizontal = 9.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.Center
                     ) {
-                        listOf(80, 90, 100, 110, 120, 128, 140, 160, 180, 200).forEach { bpm ->
-                            DropdownMenuItem(
-                                text = { Text("$bpm BPM") },
-                                onClick = {
-                                    tempo = bpm
-                                    tempoMenuExpanded = false
+                        Text(
+                            track.name,
+                            color = if (selectedTrack == index) Ink else track.colour,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text("4 OSC", color = Muted, fontSize = 9.sp)
+                    }
+                    Row(
+                        Modifier.weight(1f).fillMaxSize()
+                            .horizontalScroll(rememberScrollState())
+                            .background(Bg),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        (0..7).forEach { bar ->
+                            val patternIndex = track.patterns.indexOf(bar)
+                            Box(
+                                Modifier.width(56.dp).fillMaxSize()
+                                    .border(0.5.dp, Line)
+                                    .clickable {
+                                        if (patternIndex >= 0) onOpenPattern(index, patternIndex)
+                                        else onAddPattern(index, bar)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (patternIndex >= 0) {
+                                    Box(
+                                        Modifier.padding(3.dp).fillMaxWidth().height(43.dp)
+                                            .clip(RoundedCornerShape(5.dp))
+                                            .background(track.colour.copy(alpha = 0.28f))
+                                            .border(1.dp, track.colour.copy(alpha = 0.78f), RoundedCornerShape(5.dp))
+                                            .clickable { onOpenPattern(index, patternIndex) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("MIDI", color = track.colour, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                } else {
+                                    Text("+", color = Line, fontSize = 17.sp)
                                 }
+                            }
+                        }
+                    }
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Line))
+            }
+        }
+        Text(
+            "Tap an empty bar to create a MIDI pattern · Tap a clip to edit notes",
+            color = Muted,
+            fontSize = 10.sp,
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
+        )
+    }
+}
+
+@Composable
+private fun PianoRollEditor(
+    trackName: String,
+    notes: Set<Pair<Int, Int>>,
+    onToggle: (Int, Int) -> Unit,
+    onBack: () -> Unit
+) {
+    val pitches = (84 downTo 60).toList()
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SmallAction("‹ ARRANGE", onBack)
+            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                Text("PIANO ROLL", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(trackName, color = Muted, fontSize = 10.sp)
+            }
+            Text("1/4", color = Accent, fontSize = 11.sp)
+            Text("  SNAP", color = Muted, fontSize = 10.sp)
+        }
+        Row(Modifier.fillMaxWidth().background(Panel)) {
+            Box(Modifier.width(35.dp).height(27.dp))
+            Row {
+                (0..15).forEach { beat ->
+                    Box(Modifier.width(23.dp).height(27.dp), contentAlignment = Alignment.Center) {
+                        if (beat % 4 == 0) Text("${beat / 4 + 1}", color = Muted, fontSize = 9.sp)
+                        else Text("·", color = Line, fontSize = 10.sp)
+                    }
+                }
+            }
+        }
+        LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+            items(pitches) { pitch ->
+                val black = pitch % 12 in setOf(1, 3, 6, 8, 10)
+                Row(
+                    Modifier.fillMaxWidth().height(27.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier.width(35.dp).fillMaxSize()
+                            .background(if (black) Color(0xff15191f) else Panel)
+                            .border(0.4.dp, Line),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(noteName(pitch), color = if (black) Muted else Ink, fontSize = 8.sp)
+                    }
+                    Row {
+                        (0..15).forEach { beat ->
+                            val active = (pitch to beat) in notes
+                            Box(
+                                Modifier.width(23.dp).fillMaxSize()
+                                    .background(
+                                        when {
+                                            active -> Accent
+                                            beat % 4 == 0 -> Color(0xff202832)
+                                            black -> Color(0xff151a20)
+                                            else -> Bg
+                                        }
+                                    )
+                                    .border(0.4.dp, Line)
+                                    .clickable { onToggle(pitch, beat) }
                             )
                         }
                     }
                 }
-                Text("4/4", color = TextMuted)
-                Text("BAR 01", color = TextMuted)
-                Text(if (playing) "● PLAYING" else "■ STOPPED", color = if (playing) Accent else TextMuted)
-                Text("UNDO  ↶", color = TextMuted)
             }
-            Spacer(Modifier.height(10.dp))
-            if (showProject) {
-                Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
-                    Column(Modifier.padding(14.dp)) {
-                        Text("PROJECT EXPLORER", color = Accent, fontWeight = FontWeight.Bold)
-                        listOf("Songs", "Channels", "Instruments", "Effects", "Samples", "Wavetables").forEach {
-                            Text("›  $it", color = TextMain, modifier = Modifier.fillMaxWidth().clickable { showProject = false }.padding(vertical = 8.dp))
-                        }
-                    }
-                }
-            } else {
-                Text("SEQUENCER", color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(6.dp))
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    Text("CHANNEL", color = TextMuted, modifier = Modifier.width(84.dp).padding(8.dp), fontSize = 10.sp)
-                    (1..8).forEach { Text("P$it", color = TextMuted, modifier = Modifier.width(43.dp).padding(8.dp), fontSize = 10.sp) }
-                }
-                tracks.forEachIndexed { row, name ->
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 3.dp)
-                            .background(Panel, RoundedCornerShape(8.dp))
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(name, color = TextMain, fontSize = 12.sp, fontWeight = FontWeight.Medium,
-                            modifier = Modifier.width(84.dp).padding(start = 8.dp))
-                        Row(Modifier.horizontalScroll(rememberScrollState())) {
-                            patterns[row].forEachIndexed { col, enabled ->
-                                Box(
-                                    Modifier.padding(horizontal = 3.dp).size(width = 37.dp, height = 34.dp)
-                                        .background(if (enabled) Accent.copy(alpha = 0.85f) else Panel2, RoundedCornerShape(5.dp))
-                                        .border(1.dp, if (enabled) Accent else Color(0xFF3B414D), RoundedCornerShape(5.dp))
-                                        .clickable { patterns[row][col] = !patterns[row][col] },
-                                    contentAlignment = Alignment.Center
-                                ) { Text(if (enabled) "●" else "+", color = if (enabled) Bg else TextMuted, fontSize = 12.sp) }
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Sequencer", "Piano Roll", "Automation", "Mixer").forEach { tab ->
-                        FilterChip(
-                            selected = activeTab == tab,
-                            onClick = { activeTab = tab },
-                            label = { Text(tab, fontSize = 11.sp) }
-                        )
-                    }
-                }
-                Card(
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                    colors = CardDefaults.cardColors(containerColor = Panel)
+        }
+        Text(
+            "${notes.size} notes · Tap grid to add or remove notes",
+            color = Muted,
+            fontSize = 10.sp,
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)
+        )
+    }
+}
+
+private fun noteName(pitch: Int): String {
+    val names = listOf("C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B")
+    return names[pitch % 12] + (pitch / 12 - 1)
+}
+
+@Composable
+private fun MixerEditor(
+    tracks: List<TrackUi>,
+    onVolume: (Int, Float) -> Unit
+) {
+    Column(Modifier.fillMaxWidth().padding(13.dp)) {
+        Text("MIXER", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Text("Track level controls", color = Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 3.dp, bottom = 10.dp))
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(tracks.size) { index ->
+                val track = tracks[index]
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                        .background(Panel).padding(12.dp)
                 ) {
-                    Column(Modifier.fillMaxSize().padding(12.dp)) {
-                        Text(activeTab.uppercase(), color = Accent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        Spacer(Modifier.height(8.dp))
-                        when (activeTab) {
-                            "Piano Roll" -> {
-                                Text("Touch-editable note grid prototype", color = TextMuted, fontSize = 12.sp)
-                                Spacer(Modifier.height(8.dp))
-                                (0..7).forEach { r ->
-                                    Row {
-                                        Text("C${5-r}", color = TextMuted, modifier = Modifier.width(30.dp), fontSize = 10.sp)
-                                        repeat(8) { c ->
-                                            Box(Modifier.weight(1f).padding(2.dp).height(22.dp)
-                                                .background(if ((r == 2 && c in 1..3) || (r == 4 && c in 5..6)) Accent else Panel2, RoundedCornerShape(3.dp)))
-                                        }
-                                    }
-                                }
-                            }
-                            "Automation" -> Text("Automation curve editor — planned", color = TextMuted)
-                            "Mixer" -> Text("Channel mixer and effect chains — planned", color = TextMuted)
-                            else -> Text("Tap pattern blocks above to toggle them.", color = TextMuted)
-                        }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(track.colour))
+                        Text(track.name, color = Ink, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp).weight(1f))
+                        Text("${track.volume.toInt()} dB", color = Accent, fontSize = 10.sp)
                     }
+                    Slider(
+                        value = track.volume,
+                        onValueChange = { onVolume(index, it) },
+                        valueRange = -36f..6f
+                    )
                 }
             }
-            Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun AutomationEditor(
+    tracks: List<TrackUi>,
+    selectedTrack: Int,
+    onSelectTrack: (Int) -> Unit
+) {
+    Column(Modifier.fillMaxWidth().padding(13.dp)) {
+        Text("AUTOMATION", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Text("Track gain lanes · automation editing is being connected to the engine", color = Muted, fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
+        tracks.forEachIndexed { index, track ->
             Row(
-                Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(12.dp)).padding(8.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
+                Modifier.fillMaxWidth().padding(vertical = 5.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(if (selectedTrack == index) Panel2 else Panel)
+                    .clickable { onSelectTrack(index) }
+                    .padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("C", color = TextMuted)
-                listOf("C", "D", "E", "F", "G", "A", "B", "C").forEach { note ->
-                    Box(Modifier.weight(1f).padding(2.dp).height(54.dp)
-                        .background(Color(0xFFE7EAF0), RoundedCornerShape(5.dp))
-                        .clickable { AudioEngine.previewMidi(noteMidi = listOf(60, 62, 64, 65, 67, 69, 71, 72)[listOf("C", "D", "E", "F", "G", "A", "B", "C").indexOf(note)] ) }, contentAlignment = Alignment.BottomCenter) {
-                        Text(note, color = Bg, fontSize = 10.sp, modifier = Modifier.padding(bottom = 5.dp))
+                Text(track.name, color = track.colour, fontSize = 11.sp, modifier = Modifier.width(80.dp))
+                Box(Modifier.weight(1f).height(32.dp).background(Color(0xff15191f), RoundedCornerShape(4.dp))) {
+                    Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                        (0..7).forEach { step ->
+                            Box(
+                                Modifier.weight(1f).fillMaxSize().border(0.4.dp, Line),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(Modifier.size(5.dp).clip(RoundedCornerShape(10.dp)).background(Accent))
+                            }
+                        }
                     }
                 }
-                Text("♪", color = Accent)
             }
-            Text("Keyboard tone preview • patterns and tempo auto-save locally • full song playback is next",
-                color = TextMuted, fontSize = 9.sp, modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 5.dp))
         }
+    }
+}
+
+@Composable
+private fun BrowserPanel(onClose: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("PROJECT EXPLORER", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            SmallAction("CLOSE", onClose)
+        }
+        Spacer(Modifier.height(10.dp))
+        listOf(
+            "INSTRUMENTS" to listOf("4 Oscillator", "Sampler"),
+            "EFFECTS" to listOf("Equaliser", "Compressor", "Reverb", "Delay", "Chorus"),
+            "SAMPLES" to listOf("My Sounds", "Recordings"),
+            "PROJECT" to listOf("Current Session", "Autosaved Project")
+        ).forEach { (heading, items) ->
+            Text(heading, color = Accent, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp, bottom = 5.dp))
+            items.forEach { item ->
+                Text("  ›  $item", color = Ink, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun BottomStatusBar(ready: Boolean, trackCount: Int, bpm: Int) {
+    Row(
+        Modifier.fillMaxWidth().background(Panel).padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(6.dp).clip(RoundedCornerShape(10.dp)).background(if (ready) Accent else Color(0xffff9b9b)))
+        Text(if (ready) "ENGINE READY" else "STARTING ENGINE", color = Muted, fontSize = 9.sp, modifier = Modifier.padding(start = 7.dp))
+        Spacer(Modifier.weight(1f))
+        Text("$trackCount tracks   ·   $bpm BPM   ·   4/4", color = Muted, fontSize = 9.sp)
+    }
+}
+
+@Composable
+private fun SmallAction(
+    label: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    active: Boolean = false
+) {
+    Box(
+        Modifier.clip(RoundedCornerShape(5.dp))
+            .background(if (active) Accent.copy(alpha = 0.18f) else Panel2)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label,
+            color = when {
+                !enabled -> Line
+                active -> Accent
+                else -> Ink
+            },
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold
+        )
     }
 }

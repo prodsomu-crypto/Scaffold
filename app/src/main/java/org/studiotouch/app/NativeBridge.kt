@@ -1,0 +1,17 @@
+package org.studiotouch.app;
+
+object NativeBridge {
+    external fun initialise(projectPath: String): Boolean
+    external fun play()
+    external fun stop()
+    external fun setTempo(bpm: Int)
+    external fun addTrack(trackName: String): Int
+    external fun addPattern(trackIndex: Int, startBar: Int): Int
+    external fun selectPattern(trackIndex: Int, patternIndex: Int)
+    external fun toggleNote(trackIndex: Int, pitch: Int, startBeat: Double)
+    external fun setTrackVolume(trackIndex: Int, db: Float)
+    external fun trackName(trackIndex: Int): String
+    external fun trackCount(): Int
+    external fun record()
+    external fun save()
+}

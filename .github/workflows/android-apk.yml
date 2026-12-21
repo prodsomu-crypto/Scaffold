@@ -1,33 +1,49 @@
-name: Build Android APK
+name: Build Aurora DAW (Android ARM64)
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "phase-one-tracktion" ]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  build:
+  build-android:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - name: Check out source
         uses: actions/checkout@v4
-      - name: Set up JDK
+        with:
+          submodules: recursive
+
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK and CMake
+        run: |
+          sdkmanager "ndk;28.2.13676358" "cmake;3.22.1"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.11.1"
-      - name: Build debug APK
-        run: gradle :app:assembleDebug
-      - name: Upload APK
+
+      - name: Build ARM64 release APK
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Upload installable APK
         uses: actions/upload-artifact@v4
         with:
-          name: StudioTouch-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: Aurora-DAW-Android-ARM64
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
+          retention-days: 30
