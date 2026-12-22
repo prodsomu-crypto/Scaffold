@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -109,20 +110,26 @@ private fun AuroraApp() {
             Java.initialiseJUCE(context.applicationContext)
             ready = NativeBridge.initialise(context.filesDir.absolutePath)
             if (ready) {
+                bpm = NativeBridge.getTempo().coerceIn(40, 240)
                 val count = NativeBridge.trackCount()
                 for (index in 0 until count) {
                     val isMidi = NativeBridge.trackIsMidi(index)
                     val hasAudio = NativeBridge.trackHasAudioClip(index)
                     val patterns = mutableStateListOf<Int>()
-                    if (isMidi || hasAudio) patterns.add(0)
-                    tracks.add(
-                        TrackUi(
-                            name = NativeBridge.trackName(index).ifBlank { "Track ${index + 1}" },
-                            colour = TrackColours[index % TrackColours.size],
-                            patterns = patterns,
-                            midi = isMidi
-                        )
+                    patterns.addAll(
+                        NativeBridge.trackClipBars(index).split(";")
+                            .mapNotNull { it.toIntOrNull() }
+                            .distinct()
+                            .sorted()
                     )
+                    val trackUi = TrackUi(
+                        name = NativeBridge.trackName(index).ifBlank { "Track ${index + 1}" },
+                        colour = TrackColours[index % TrackColours.size],
+                        patterns = patterns,
+                        midi = isMidi
+                    )
+                    trackUi.volume = NativeBridge.trackVolumeDb(index).coerceIn(-36f, 6f)
+                    tracks.add(trackUi)
                 }
             } else {
                 engineError = "Audio engine could not start."
@@ -130,6 +137,16 @@ private fun AuroraApp() {
         } catch (error: Throwable) {
             engineError = error.message ?: "Audio engine could not start."
         }
+    }
+
+    fun refreshTrackBars(trackIndex: Int) {
+        val track = tracks.getOrNull(trackIndex) ?: return
+        val bars = NativeBridge.trackClipBars(trackIndex).split(";")
+            .mapNotNull { it.toIntOrNull() }
+            .distinct()
+            .sorted()
+        track.patterns.clear()
+        track.patterns.addAll(bars)
     }
 
     val audioPicker = rememberLauncherForActivityResult(
@@ -163,7 +180,7 @@ private fun AuroraApp() {
                 }
 
                 if (targetTrack >= 0 && NativeBridge.importAudioFile(destination.absolutePath, targetTrack)) {
-                    if (0 !in tracks[targetTrack].patterns) tracks[targetTrack].patterns.add(0)
+                    refreshTrackBars(targetTrack)
                     selectedTrack = targetTrack
                     tab = EditorTab.ARRANGE
                     engineError = ""
@@ -236,8 +253,7 @@ private fun AuroraApp() {
                 if (ready) {
                     if (recording && tracks.getOrNull(selectedTrack)?.midi == false) {
                         recording = NativeBridge.record(selectedTrack)
-                        if (!recording && 0 !in tracks[selectedTrack].patterns)
-                            tracks[selectedTrack].patterns.add(0)
+                        if (!recording) refreshTrackBars(selectedTrack)
                     }
                     NativeBridge.stop()
                 }
@@ -256,8 +272,7 @@ private fun AuroraApp() {
                 if (granted) {
                     val wasRecording = recording
                     recording = NativeBridge.record(selectedTrack)
-                    if (wasRecording && !recording && 0 !in tracks[selectedTrack].patterns)
-                        tracks[selectedTrack].patterns.add(0)
+                    if (wasRecording && !recording) refreshTrackBars(selectedTrack)
                     if (!wasRecording && !recording)
                         engineError = "No enabled audio input was found."
                 } else {

@@ -491,6 +491,73 @@ Java_org_studiotouch_app_NativeBridge_releasePreviewNote(JNIEnv*, jobject, jint 
         previewMidiSource);
 }
 
+
+extern "C"
+JNIEXPORT jint JNICALL
+Java_org_studiotouch_app_NativeBridge_getTempo(JNIEnv*, jobject)
+{
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (edit == nullptr)
+        return 100;
+    if (auto* tempo = edit->tempoSequence.getTempo(0))
+        return (jint)std::lround(tempo->getBpm());
+    return 100;
+}
+
+extern "C"
+JNIEXPORT jfloat JNICALL
+Java_org_studiotouch_app_NativeBridge_trackVolumeDb(JNIEnv*, jobject, jint trackIndex)
+{
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (edit == nullptr)
+        return 0.0f;
+    auto tracks = te::getAudioTracks(*edit);
+    if (trackIndex < 0 || trackIndex >= tracks.size())
+        return 0.0f;
+    if (auto* volume = tracks[trackIndex]->getVolumePlugin())
+        return volume->getVolumeDb();
+    return 0.0f;
+}
+
+extern "C"
+JNIEXPORT jstring JNICALL
+Java_org_studiotouch_app_NativeBridge_trackClipBars(JNIEnv* env, jobject, jint trackIndex)
+{
+    std::lock_guard<std::mutex> lock(engineMutex);
+    if (edit == nullptr)
+        return env->NewStringUTF("");
+
+    auto tracks = te::getAudioTracks(*edit);
+    if (trackIndex < 0 || trackIndex >= tracks.size())
+        return env->NewStringUTF("");
+
+    std::ostringstream output;
+    bool first = true;
+    if (trackIndex < (jint)clipsByTrack.size() && !clipsByTrack[trackIndex].empty())
+    {
+        for (auto* clip : clipsByTrack[trackIndex])
+        {
+            if (clip == nullptr)
+                continue;
+            if (!first) output << ";";
+            output << (int)std::lround(clip->getStartBeat().inBeats() / 4.0);
+            first = false;
+        }
+    }
+    else
+    {
+        for (auto* item : tracks[trackIndex]->getClips())
+        {
+            if (dynamic_cast<te::WaveAudioClip*> (item) == nullptr)
+                continue;
+            if (!first) output << ";";
+            output << (int)std::lround(item->getStartBeat().inBeats() / 4.0);
+            first = false;
+        }
+    }
+    return env->NewStringUTF(output.str().c_str());
+}
+
 extern "C"
 JNIEXPORT jboolean JNICALL
 Java_org_studiotouch_app_NativeBridge_trackIsMidi(JNIEnv*, jobject, jint trackIndex)
